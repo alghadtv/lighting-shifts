@@ -164,6 +164,13 @@ textarea{width:100%;min-height:220px;font:15px/1.7 inherit;font-family:inherit;p
     <span class="btn file">اختيار ملف إكسل<input type="file" id="imp" accept=".xlsx,.xls"></span>
     <p class="mute" id="impmsg" role="status"></p>
   </div>
+  <div class="sect" id="encsec">
+    <h2>ملف بيانات مشفّر (للموقع على GitHub)</h2>
+    <p class="mute">لو عايز تحدّث البيانات اللي على الموقع أو تغيّر الباسورد: اكتب الباسورد الجديد مرتين، ونزّل الملف، وارفعه في المستودع مكان الملف القديم بنفس الاسم <b>data.enc.json</b>.</p>
+    <div class="fg"><label>الباسورد الجديد<input type="password" id="np1" autocomplete="new-password"></label><label>تأكيد الباسورد<input type="password" id="np2" autocomplete="new-password"></label></div>
+    <div class="bar"><button class="btn pri" id="encb">تنزيل data.enc.json</button></div>
+    <p class="mute" id="encmsg" role="status"></p>
+  </div>
   <div class="sect">
     <h2>نسخة احتياطية</h2>
     <div class="bar"><button class="btn" id="bak">تنزيل نسخة (JSON)</button><span class="btn file">استرجاع نسخة<input type="file" id="rest" accept=".json"></span><button class="btn" id="clr">مسح ورديات الشهر</button></div>
@@ -201,8 +208,23 @@ textarea{width:100%;min-height:220px;font:15px/1.7 inherit;font-family:inherit;p
 </form></div>
 <div class="toast" id="toast" hidden><span id="tmsg"></span><button id="tundo">تراجع</button></div>
 <div id="rep" aria-hidden="true"></div>
+<style>
+#gate{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:20px}
+#gate form{width:min(380px,100%);display:grid;gap:12px;text-align:center}
+#gate svg{margin:0 auto}
+body.gated main,body.gated header{visibility:hidden}
+</style>
+<div id="gate" hidden><form id="gf">
+  <svg width="64" height="64" viewBox="0 0 46 46" aria-hidden="true"><path d="M17 14 L29 14 L42 46 L4 46Z" fill="#ffd27a" opacity=".6"/><rect x="13" y="3" width="20" height="13" rx="3" fill="#b0164f"/></svg>
+  <h1 style="font-size:26px">ورديات مديري الإضاءة</h1>
+  <p class="mute" style="margin:0">البيانات محمية. اكتب الباسورد عشان تفتحها.</p>
+  <input type="password" id="gp" autocomplete="current-password" aria-label="الباسورد" placeholder="الباسورد" required>
+  <button class="btn pri" type="submit" id="gb">فتح</button>
+  <div class="err" id="ge" role="alert"></div>
+</form></div>
 
 <script>
+if(!window.claude&&location.protocol.startsWith('http'))document.body.classList.add('gated');
 {
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const MN=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -227,7 +249,7 @@ function calc(e){const g=grade(e.grade),m=md()[e.id]||{};let a=0,r=0;const n=day
 function totals(){let a=0,r=0,money=0;for(const e of S.emps){const c=calc(e);a+=c.a;r+=c.r;money+=c.money}return{a,r,money}}
 
 function snap(){hist.push(JSON.stringify(S));if(hist.length>40)hist.shift()}
-function commit(){render();save()}
+function commit(){S.updated=Date.now();render();save()}
 
 /* ---------- حفظ ---------- */
 let saveT=null,saving=false,again=false;
@@ -239,7 +261,7 @@ async function flush(){saveT=null;
   try{await ref.set(JSON.parse(JSON.stringify(S)));setStatus('محفوظ ✓')}
   catch(e){if(e&&e.code==='invalid_argument'){ro=true;setStatus('عرض فقط: ليس لديك صلاحية التعديل');locked=true;render()}else setStatus('لم يُحفظ، هنحاول تاني مع التعديل الجاي')}
   saving=false;if(again){again=false;flush()}}
-function adopt(d){const s=JSON.parse(JSON.stringify(d||{}));S={v:1,grades:Array.isArray(s.grades)&&s.grades.length?s.grades:blank().grades,emps:Array.isArray(s.emps)?s.emps:[],months:s.months&&typeof s.months==='object'?s.months:{}};
+function adopt(d){const s=JSON.parse(JSON.stringify(d||{}));S={v:1,updated:+s.updated||0,grades:Array.isArray(s.grades)&&s.grades.length?s.grades:blank().grades,emps:Array.isArray(s.emps)?s.emps:[],months:s.months&&typeof s.months==='object'?s.months:{}};
   if(!loaded){loaded=true;const ks=Object.keys(S.months).filter(k=>Object.keys(S.months[k]||{}).length).sort();if(ks.length&&!S.months[ym])ym=ks[ks.length-1]}render()}
 
 /* ---------- عرض ---------- */
@@ -423,13 +445,35 @@ function route(){const v=['grid','staff','share','settings'].includes(location.h
   $$('.view').forEach(s=>s.hidden=s.id!=='v-'+v);$$('#tabs a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+v))}
 addEventListener('hashchange',route);route();
 
+/* ---------- تشفير ---------- */
+const b64=u=>btoa(String.fromCharCode(...new Uint8Array(u))),unb64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+async function kdf(pw,salt,iter){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:iter},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function encrypt(obj,pw){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),iter=310000;
+  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},await kdf(pw,salt,iter),new TextEncoder().encode(JSON.stringify(obj)));return{v:1,iter,salt:b64(salt),iv:b64(iv),ct:b64(ct)}}
+async function decrypt(f,pw){const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(f.iv)},await kdf(pw,unb64(f.salt),f.iter),unb64(f.ct));return JSON.parse(new TextDecoder().decode(pt))}
+$('#encb').onclick=async()=>{const a=$('#np1').value,b=$('#np2').value,m=$('#encmsg');
+  if(a.length<10){m.textContent='الباسورد لازم يكون ١٠ حروف على الأقل';return}if(a!==b){m.textContent='الباسوردين مش زي بعض';return}
+  if(!window.crypto?.subtle){m.textContent='التشفير مش متاح هنا، افتح الموقع من رابط https';return}
+  m.textContent='جارٍ التشفير…';const f=await encrypt(S,a);$('#np1').value=$('#np2').value='';$('#xmsg').textContent='';await give('data.enc.json',JSON.stringify(f));m.textContent=$('#xmsg').textContent+' — ارفعه على GitHub مكان القديم.'};
+function gate(f){return new Promise(done=>{document.body.classList.add('gated');$('#gate').hidden=false;setTimeout(()=>$('#gp').focus(),50);
+  $('#gf').onsubmit=async ev=>{ev.preventDefault();$('#ge').textContent='';$('#gb').disabled=true;$('#gb').textContent='جارٍ الفتح…';
+    try{const d=await decrypt(f,$('#gp').value);$('#gp').value='';$('#gate').hidden=true;document.body.classList.remove('gated');done(d)}
+    catch(e){$('#ge').textContent='الباسورد غلط، جرّب تاني'}$('#gb').disabled=false;$('#gb').textContent='فتح'}})}
+
 /* ---------- تشغيل ---------- */
 render();
 (async()=>{
   const c=window.claude;
   c?.use?.('downloads').then(d=>{dl=d}).catch(()=>{});
   try{db=c?.use?await c.use('db'):null}catch(e){db=null}
-  if(!db){local=true;try{const s=localStorage.getItem('lightShifts');if(s)adopt(JSON.parse(s))}catch(e){}setStatus('الحفظ على هذا الجهاز فقط');render();return}
+  if(!db){local=true;let L=null;try{const s=localStorage.getItem('lightShifts');if(s)L=JSON.parse(s)}catch(e){}
+    let f=null;if(!c&&location.protocol.startsWith('http')){try{const r=await fetch('data.enc.json',{cache:'no-store'});if(r.ok)f=await r.json()}catch(e){}}
+    if(f&&f.ct){document.body.classList.add('gated');const F=await gate(f);adopt(L&&(+L.updated||0)>(+F.updated||0)?L:F);flush()}
+    else if(L)adopt(L);
+    document.body.classList.remove('gated');
+    setStatus('الحفظ على هذا الجهاز فقط');render();return}
+  document.body.classList.remove('gated');
   ref=db.doc('app/state');
   const tm=setTimeout(()=>setStatus('البيانات مش واصلة لسه… جرّب بعد شوية'),10000);
   ref.onSnapshot(s=>{if(!s.metadata.fromCache)clearTimeout(tm);if(saveT||saving)return;if(s.exists)adopt(s.data());else{loaded=true;render()}if(!s.metadata.fromCache)setStatus('محفوظ ✓')},
